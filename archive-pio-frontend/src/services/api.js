@@ -86,7 +86,73 @@ api.interceptors.response.use(
 
 // ─── Request Type Map ─────────────────────────────────────────────────────────
 // Maps each form's service category to the backend's request_type key
+const publicApi = axios.create({
+  baseURL: import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api',
+  headers: {
+    'Content-Type': 'application/json',
+  },
+});
+
+async function getBrowserLocation() {
+  if (typeof navigator === 'undefined' || !navigator.geolocation) {
+    return {};
+  }
+
+  return new Promise((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        resolve({
+          latitude: Number(position.coords.latitude.toFixed(6)),
+          longitude: Number(position.coords.longitude.toFixed(6)),
+        });
+      },
+      () => resolve({}),
+      {
+        enableHighAccuracy: true,
+        timeout: 10000,
+        maximumAge: 0,
+      }
+    );
+  });
+}
+
+const userStorageKeys = {
+  access: 'userAccessToken',
+  refresh: 'userRefreshToken',
+};
+
+const userApi = axios.create({
+  baseURL: import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api',
+  headers: {
+    'Content-Type': 'application/json',
+  },
+});
+
+const storedUserAccessToken = localStorage.getItem(userStorageKeys.access);
+if (storedUserAccessToken) {
+  userApi.defaults.headers.common.Authorization = `Bearer ${storedUserAccessToken}`;
+}
+
+export function setUserAuthTokens(access, refresh) {
+  localStorage.setItem(userStorageKeys.access, access);
+  localStorage.setItem(userStorageKeys.refresh, refresh);
+  userApi.defaults.headers.common.Authorization = `Bearer ${access}`;
+}
+
+export function clearUserAuthTokens() {
+  localStorage.removeItem(userStorageKeys.access);
+  localStorage.removeItem(userStorageKeys.refresh);
+  delete userApi.defaults.headers.common.Authorization;
+}
+
 export default api;
+export { publicApi, userApi };
+
+export function isValidEmail(email) {
+  if (!email || typeof email !== 'string') return false;
+  const normalized = email.trim().toLowerCase();
+  return normalized.endsWith('.com') && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized);
+}
 
 export const REQUEST_TYPE_MAP = {
   'Request for Social Media Announcements': 'social_media',
@@ -99,11 +165,13 @@ export const REQUEST_TYPE_MAP = {
   // Form 7 uses this exact string:
   '7. Request radio program': 'radio_program',
   'Request for Live Streaming': 'live_streaming',
-  // Form 8 uses this exact string:
+  // Form 8 uses these exact strings:
+  'Request for Live Video Streaming': 'live_streaming',
   'Request for live video streaming': 'live_streaming',
-  'Equipment Maintenance and Repair': 'it_repair',
-  'Application for leave of absence': 'leave_absence',
+  'Citizen Complaint': 'citizen_complaint',
 };
+
+export const SERVICE_CATEGORY_IMAGE_LAYOUT = 'Request for Image Layout or Editing';
 
 // ─── Main Submission Function ─────────────────────────────────────────────────
 /**
@@ -125,17 +193,21 @@ export async function submitRequest({ name, email, barangay, serviceCategory, de
   }
 
   // ── Step 1: Create the Requester profile ────────────────────────────────────
-  const requesterRes = await api.post('/requesters/', {
+  const location = await getBrowserLocation();
+
+  const requesterRes = await publicApi.post('/requesters/', {
     agency_name: name,
     contact_person: name,
     contact_number: 'N/A',   // Forms currently don't collect phone number
     email: email,
     barangay: barangay || null,
+    latitude: location.latitude,
+    longitude: location.longitude,
   });
   const requester = requesterRes.data;
 
   // ── Step 2: Create the Request linked to the Requester ─────────────────────
-  const requestRes = await api.post('/requests/', {
+  const requestRes = await publicApi.post('/requests/', {
     requester: requester.requester_id,
     request_type: requestType,
     details: details,
@@ -150,7 +222,7 @@ export async function submitRequest({ name, email, barangay, serviceCategory, de
     formData.append('file_name', file.name);
     formData.append('file_path', file);
 
-    await api.post('/attachments/', formData, {
+    await publicApi.post('/attachments/', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
   }
